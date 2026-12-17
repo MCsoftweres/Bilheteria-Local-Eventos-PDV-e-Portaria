@@ -1,0 +1,9 @@
+services:
+  bilheteria-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bilheteria-local-web
+    ports:
+      - "8080:80"
+    restart: unless-stopped
