@@ -9,11 +9,16 @@ import {
   ScanLine,
 } from 'lucide-react';
 import { ValidationLog, ValidationResult } from '../types/ticket';
-import { formatDateBR, formatTimeOnlyBR, normalizeTicketCode } from '../utils/codeAndQr';
+import {
+  formatBRL,
+  formatDateBR,
+  formatTimeOnlyBR,
+  normalizeTicketCode,
+} from '../utils/codeAndQr';
 
 interface GateValidatorProps {
   logs: ValidationLog[];
-  onValidateCode: (rawCode: string) => ValidationResult;
+  onValidateCode: (rawCode: string) => Promise<ValidationResult>;
 }
 
 const CAMERA_REGION_ID = 'gate-qr-camera-region';
@@ -23,6 +28,7 @@ export function GateValidator({ logs, onValidateCode }: GateValidatorProps) {
   const [lastResult, setLastResult] = useState<ValidationResult | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [validating, setValidating] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const scannerRef = useRef<Html5Qrcode | null>(null);
@@ -31,12 +37,10 @@ export function GateValidator({ logs, onValidateCode }: GateValidatorProps) {
 
   onValidateRef.current = onValidateCode;
 
-  // Foco automático no campo para leitor USB e digitação rápida
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
 
-  // Limpeza garantida da câmera ao desmontar o módulo de portaria
   useEffect(() => {
     return () => {
       const instance = scannerRef.current;
@@ -48,7 +52,7 @@ export function GateValidator({ logs, onValidateCode }: GateValidatorProps) {
             try {
               instance.clear();
             } catch {
-              // Ignora se DOM já foi desmontado
+              // Ignora caso DOM já desmontado
             }
           });
         scannerRef.current = null;
@@ -56,19 +60,24 @@ export function GateValidator({ logs, onValidateCode }: GateValidatorProps) {
     };
   }, []);
 
-  const executeValidation = (raw: string) => {
-    const result = onValidateRef.current(raw);
-    setLastResult(result);
-    setCodeInput('');
-    window.setTimeout(() => {
-      inputRef.current?.focus();
-    }, 30);
+  const executeValidation = async (raw: string) => {
+    setValidating(true);
+    try {
+      const result = await onValidateRef.current(raw);
+      setLastResult(result);
+      setCodeInput('');
+    } finally {
+      setValidating(false);
+      window.setTimeout(() => {
+        inputRef.current?.focus();
+      }, 30);
+    }
   };
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!codeInput.trim()) return;
-    executeValidation(codeInput);
+    if (!codeInput.trim() || validating) return;
+    void executeValidation(codeInput);
   };
 
   const stopCamera = async () => {
@@ -98,7 +107,6 @@ export function GateValidator({ logs, onValidateCode }: GateValidatorProps) {
 
     try {
       setCameraActive(true);
-      // Aguarda o container estar montado no DOM
       await new Promise((resolve) => window.setTimeout(resolve, 50));
 
       const html5QrCode = new Html5Qrcode(CAMERA_REGION_ID);
@@ -113,7 +121,6 @@ export function GateValidator({ logs, onValidateCode }: GateValidatorProps) {
         (decodedText) => {
           const normalized = normalizeTicketCode(decodedText);
           const now = Date.now();
-          // Evita leitura duplicada consecutiva enquanto o papel está parado na frente da lente
           if (
             normalized &&
             normalized === lastScanRef.current.code &&
@@ -122,23 +129,24 @@ export function GateValidator({ logs, onValidateCode }: GateValidatorProps) {
             return;
           }
           lastScanRef.current = { code: normalized, at: now };
-          executeValidation(decodedText);
+          void executeValidation(decodedText);
         },
-        () => {
-          // Quadro sem QR detectado (comportamento normal de varredura contínua)
-        }
+        () => {}
       );
     } catch (err) {
       await stopCamera();
       const message =
         err instanceof Error ? err.message : 'Permissão ou câmera indisponível.';
-      if (message.toLowerCase().includes('permission') || message.toLowerCase().includes('notallowed')) {
+      if (
+        message.toLowerCase().includes('permission') ||
+        message.toLowerCase().includes('notallowed')
+      ) {
         setCameraError(
-          'Permissão de câmera negada pelo navegador. Utilize o leitor USB ou digite o código manualmente.'
+          'Permissão de câmera negada pelo navegador. Utilize o leitor USB ou cole o código assinado.'
         );
       } else {
         setCameraError(
-          'Nenhuma câmera acessível neste dispositivo. Utilize o leitor USB ou digitação manual.'
+          'Nenhuma câmera acessível neste dispositivo. Utilize o leitor USB ou código assinado.'
         );
       }
     }
@@ -176,10 +184,10 @@ export function GateValidator({ logs, onValidateCode }: GateValidatorProps) {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-default)] pb-3">
             <div>
               <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                Portaria / Validação de Entrada
+                Portaria / Validação Criptográfica
               </h2>
               <p className="text-xs text-[var(--text-secondary)]">
-                Aceita leitor USB (Enter automático), digitação manual ou câmera.
+                Valida assinatura HMAC-SHA256 antes de liberar a entrada no SQLite.
               </p>
             </div>
             <button
@@ -213,16 +221,17 @@ export function GateValidator({ logs, onValidateCode }: GateValidatorProps) {
                 type="text"
                 value={codeInput}
                 onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
-                placeholder="Ex.: TKT-8F4K2M"
+                placeholder="TKT-8F4K2M.9A3F1C..."
                 autoComplete="off"
-                className="w-full h-12 pl-9 pr-3 text-base font-mono-tabular uppercase tracking-wider bg-[var(--bg-surface)] border border-[var(--border-default)] rounded focus:outline-none focus:border-[var(--accent-primary)]"
+                className="w-full h-12 pl-9 pr-3 text-sm font-mono-tabular uppercase tracking-wider bg-[var(--bg-surface)] border border-[var(--border-default)] rounded focus:outline-none focus:border-[var(--accent-primary)]"
               />
             </div>
             <button
               type="submit"
-              className="h-12 px-5 text-sm font-semibold bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] text-white rounded transition-colors cursor-pointer whitespace-nowrap"
+              disabled={validating}
+              className="h-12 px-5 text-sm font-semibold bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] text-white rounded transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
             >
-              Validar
+              {validating ? 'Validando...' : 'Validar'}
             </button>
           </form>
 
@@ -289,6 +298,32 @@ export function GateValidator({ logs, onValidateCode }: GateValidatorProps) {
                     {lastResult.ticket.buyerName}
                   </span>
                 </div>
+                {lastResult.ticket.seatLabel && (
+                  <div className="col-span-2 p-2 rounded border border-current/30 bg-white/60 font-mono-tabular font-bold">
+                    Assento: {lastResult.ticket.seatLabel}
+                  </div>
+                )}
+                <div>
+                  <span className="opacity-80 block">Tipo / Lote</span>
+                  <span className="font-semibold">
+                    {lastResult.ticket.ticketType}
+                    {lastResult.ticket.batchName
+                      ? ` · ${lastResult.ticket.batchName}`
+                      : ''}
+                  </span>
+                </div>
+                <div>
+                  <span className="opacity-80 block">Desconto</span>
+                  <span className="font-mono-tabular font-semibold">
+                    {lastResult.ticket.discountAmount > 0
+                      ? `-${formatBRL(lastResult.ticket.discountAmount)}${
+                          lastResult.ticket.couponCode
+                            ? ` (${lastResult.ticket.couponCode})`
+                            : ''
+                        }`
+                      : 'Nenhum'}
+                  </span>
+                </div>
                 <div className="col-span-2">
                   <span className="opacity-80 block">Evento</span>
                   <span className="font-semibold">
@@ -326,7 +361,7 @@ export function GateValidator({ logs, onValidateCode }: GateValidatorProps) {
                   <th className="py-2.5 px-3 font-medium">Hora</th>
                   <th className="py-2.5 px-3 font-medium">Código</th>
                   <th className="py-2.5 px-3 font-medium">Resultado</th>
-                  <th className="py-2.5 px-3 font-medium">Evento / Portador</th>
+                  <th className="py-2.5 px-3 font-medium">Detalhes</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-default)]">
@@ -337,7 +372,7 @@ export function GateValidator({ logs, onValidateCode }: GateValidatorProps) {
                       <td className="py-2.5 px-3 font-mono-tabular whitespace-nowrap text-[var(--text-secondary)]">
                         {formatTimeOnlyBR(log.validatedAt)}
                       </td>
-                      <td className="py-2.5 px-3 font-mono-tabular font-semibold whitespace-nowrap">
+                      <td className="py-2.5 px-3 font-mono-tabular font-semibold whitespace-nowrap max-w-[130px] truncate">
                         {log.code}
                       </td>
                       <td className="py-2.5 px-3">
@@ -352,9 +387,11 @@ export function GateValidator({ logs, onValidateCode }: GateValidatorProps) {
                           {log.message}
                         </span>
                       </td>
-                      <td className="py-2.5 px-3 text-[var(--text-secondary)] max-w-[200px] truncate">
+                      <td className="py-2.5 px-3 text-[var(--text-secondary)] max-w-[210px] truncate">
                         {log.eventName
-                          ? `${log.eventName} (${log.buyerName ?? '—'})`
+                          ? `${log.ticketType ?? 'Inteira'}${
+                              log.seatLabel ? ` · ${log.seatLabel}` : ''
+                            } · ${log.buyerName ?? '—'}`
                           : '—'}
                       </td>
                     </tr>

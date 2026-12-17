@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import {
+  Armchair,
   Calendar,
   ExternalLink,
+  Layers,
   MapPin,
   Pencil,
   Plus,
@@ -9,7 +11,7 @@ import {
   ScanLine,
   Trash2,
 } from 'lucide-react';
-import { EventItem, Ticket } from '../types/ticket';
+import { EventItem, SeatItem, Ticket, TicketBatch } from '../types/ticket';
 import { UserRole } from '../types/auth';
 import { getEventSalesStats } from '../storage/localStore';
 import { formatBRL, formatDateBR } from '../utils/codeAndQr';
@@ -17,18 +19,22 @@ import { formatBRL, formatDateBR } from '../utils/codeAndQr';
 interface EventsListProps {
   events: EventItem[];
   tickets: Ticket[];
+  seats: SeatItem[];
+  batches: TicketBatch[];
   userRole: UserRole;
   onCreateNew: () => void;
   onEditEvent: (event: EventItem) => void;
   onOpenPublicPage: (event: EventItem) => void;
   onOpenPos: (eventId: string) => void;
   onOpenGate: () => void;
-  onDeleteEvent: (eventId: string) => void;
+  onDeleteEvent: (eventId: string) => Promise<void> | void;
 }
 
 export function EventsList({
   events,
   tickets,
+  seats,
+  batches,
   userRole,
   onCreateNew,
   onEditEvent,
@@ -38,6 +44,7 @@ export function EventsList({
   onDeleteEvent,
 }: EventsListProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const canManageEvents = userRole === 'organizador';
   const canOperatePos = userRole === 'organizador' || userRole === 'caixa';
@@ -51,7 +58,7 @@ export function EventsList({
             Eventos cadastrados ({events.length})
           </h2>
           <p className="text-xs text-[var(--text-secondary)]">
-            Gerencie páginas públicas, acompanhe estoque disponível e abra o caixa.
+            Gerencie páginas públicas, mapa de assentos, lotes, estoque disponível e abra o caixa.
           </p>
         </div>
 
@@ -90,8 +97,26 @@ export function EventsList({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {events.map((evt) => {
+            const eventSeats = seats.filter((s) => s.eventId === evt.id);
+            const eventBatches = batches.filter((b) => b.eventId === evt.id);
+            const activeBatches = eventBatches.filter((b) => b.isActive);
             const stats = getEventSalesStats(evt.id, evt.initialStock, tickets);
-            const isDeleting = confirmDeleteId === evt.id;
+
+            const hasSeats = eventSeats.length > 0;
+            const totalCapacity = hasSeats
+              ? eventSeats.filter((s) => s.status !== 'blocked').length
+              : evt.initialStock;
+            const remainingStock = hasSeats
+              ? eventSeats.filter((s) => s.status === 'available').length
+              : stats.remainingStock;
+
+            const startingPrice =
+              activeBatches.length > 0
+                ? Math.min(...activeBatches.map((b) => b.price))
+                : evt.price;
+
+            const isConfirming = confirmDeleteId === evt.id;
+            const isDeleting = deletingId === evt.id;
 
             return (
               <article
@@ -133,13 +158,30 @@ export function EventsList({
                     )}
                   </div>
 
+                  {(hasSeats || eventBatches.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+                      {hasSeats && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--border-default)] bg-[var(--bg-main)] font-mono-tabular">
+                          <Armchair className="w-3 h-3" />
+                          Assentos numerados ({totalCapacity})
+                        </span>
+                      )}
+                      {eventBatches.length > 0 && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--border-default)] bg-[var(--bg-main)] font-mono-tabular">
+                          <Layers className="w-3 h-3" />
+                          {eventBatches.length} lote(s)
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-3 gap-2 pt-3 border-t border-[var(--border-default)] text-xs">
                     <div>
                       <span className="text-[var(--text-secondary)] block">
-                        Valor
+                        {activeBatches.length > 1 ? 'A partir de' : 'Valor'}
                       </span>
                       <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                        {evt.price === 0 ? 'Gratuito' : formatBRL(evt.price)}
+                        {startingPrice === 0 ? 'Gratuito' : formatBRL(startingPrice)}
                       </span>
                     </div>
                     <div>
@@ -156,12 +198,12 @@ export function EventsList({
                       </span>
                       <span
                         className={`font-mono-tabular font-semibold ${
-                          stats.remainingStock === 0
+                          remainingStock === 0
                             ? 'text-[var(--status-invalid-text)]'
                             : 'text-[var(--accent-operational)]'
                         }`}
                       >
-                        {stats.remainingStock} / {evt.initialStock}
+                        {remainingStock} / {totalCapacity}
                       </span>
                     </div>
                   </div>
@@ -210,7 +252,7 @@ export function EventsList({
                         Editar página
                       </button>
 
-                      {!isDeleting ? (
+                      {!isConfirming ? (
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(evt.id)}
@@ -224,16 +266,23 @@ export function EventsList({
                         <div className="ml-auto flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => {
-                              onDeleteEvent(evt.id);
-                              setConfirmDeleteId(null);
+                            disabled={isDeleting}
+                            onClick={async () => {
+                              setDeletingId(evt.id);
+                              try {
+                                await onDeleteEvent(evt.id);
+                              } finally {
+                                setDeletingId(null);
+                                setConfirmDeleteId(null);
+                              }
                             }}
-                            className="px-2.5 py-1.5 text-xs font-medium bg-[var(--status-invalid-border)] text-white rounded cursor-pointer whitespace-nowrap"
+                            className="px-2.5 py-1.5 text-xs font-medium bg-[var(--status-invalid-border)] text-white rounded cursor-pointer whitespace-nowrap disabled:opacity-50"
                           >
-                            Confirmar
+                            {isDeleting ? 'Removendo...' : 'Confirmar'}
                           </button>
                           <button
                             type="button"
+                            disabled={isDeleting}
                             onClick={() => setConfirmDeleteId(null)}
                             className="px-2.5 py-1.5 text-xs border border-[var(--border-default)] rounded bg-[var(--bg-surface)] cursor-pointer whitespace-nowrap"
                           >

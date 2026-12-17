@@ -1,19 +1,32 @@
 import { useEffect, useState } from 'react';
-import { Upload, X, Check, Eye, SlidersHorizontal } from 'lucide-react';
+import { Upload, X, Check, Eye, SlidersHorizontal, Plus, Trash2 } from 'lucide-react';
 import {
   CoverStyle,
+  DiscountCoupon,
+  DiscountType,
   EventItem,
   PublicPageLayout,
+  SeatItem,
+  TicketBatch,
 } from '../types/ticket';
-import { resizeImageFileToDataUrl } from '../utils/codeAndQr';
+import { generateUniqueId, resizeImageFileToDataUrl } from '../utils/codeAndQr';
 import { EventPublicPage } from './EventPublicPage';
 import { EventMapPicker } from './EventMapPicker';
+import { SeatMapEditor } from './SeatMapEditor';
 
 interface EventBuilderProps {
   editingEvent: EventItem | null;
+  existingSeats: SeatItem[];
+  existingBatches: TicketBatch[];
+  existingCoupons: DiscountCoupon[];
   soldCountForEditing: number;
   onSaveEvent: (
-    eventInput: Omit<EventItem, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
+    eventInput: Omit<EventItem, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
+    options: {
+      draftSeats: SeatItem[];
+      draftBatches: TicketBatch[];
+      draftCoupons: DiscountCoupon[];
+    }
   ) => void;
   onCancelEdit: () => void;
 }
@@ -68,6 +81,9 @@ function createEmptyDraft(): Omit<EventItem, 'id' | 'createdAt' | 'updatedAt'> {
 
 export function EventBuilder({
   editingEvent,
+  existingSeats,
+  existingBatches,
+  existingCoupons,
   soldCountForEditing,
   onSaveEvent,
   onCancelEdit,
@@ -83,7 +99,9 @@ export function EventBuilder({
           date: editingEvent.date,
           time: editingEvent.time,
           venue: editingEvent.venue,
-          location: editingEvent.location ? { ...editingEvent.location } : undefined,
+          location: editingEvent.location
+            ? { ...editingEvent.location }
+            : undefined,
           price: editingEvent.price,
           initialStock: editingEvent.initialStock,
           rules: editingEvent.rules,
@@ -95,6 +113,25 @@ export function EventBuilder({
         }
       : createEmptyDraft()
   );
+
+  const [draftSeats, setDraftSeats] = useState<SeatItem[]>(() => existingSeats);
+  const [draftBatches, setDraftBatches] = useState<TicketBatch[]>(
+    () => existingBatches
+  );
+  const [draftCoupons, setDraftCoupons] = useState<DiscountCoupon[]>(
+    () => existingCoupons
+  );
+
+  // Campos de criação rápida de lote
+  const [newBatchName, setNewBatchName] = useState('');
+  const [newBatchPrice, setNewBatchPrice] = useState('40');
+  const [newBatchStock, setNewBatchStock] = useState('50');
+
+  // Campos de criação rápida de cupom
+  const [newCouponCode, setNewCouponCode] = useState('');
+  const [newCouponType, setNewCouponType] = useState<DiscountType>('percent');
+  const [newCouponValue, setNewCouponValue] = useState('10');
+  const [newCouponMaxUses, setNewCouponMaxUses] = useState('25');
 
   const [mobilePane, setMobilePane] = useState<'editor' | 'preview'>('editor');
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -110,7 +147,9 @@ export function EventBuilder({
         date: editingEvent.date,
         time: editingEvent.time,
         venue: editingEvent.venue,
-        location: editingEvent.location ? { ...editingEvent.location } : undefined,
+        location: editingEvent.location
+          ? { ...editingEvent.location }
+          : undefined,
         price: editingEvent.price,
         initialStock: editingEvent.initialStock,
         rules: editingEvent.rules,
@@ -120,12 +159,18 @@ export function EventBuilder({
           showMap: editingEvent.pageConfig.showMap ?? true,
         },
       });
+      setDraftSeats(existingSeats);
+      setDraftBatches(existingBatches);
+      setDraftCoupons(existingCoupons);
     } else {
       setDraft(createEmptyDraft());
+      setDraftSeats([]);
+      setDraftBatches([]);
+      setDraftCoupons([]);
     }
     setFormError(null);
     setUploadError(null);
-  }, [editingEvent]);
+  }, [editingEvent, existingSeats, existingBatches, existingCoupons]);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -147,6 +192,51 @@ export function EventBuilder({
         err instanceof Error ? err.message : 'Não foi possível processar a imagem.'
       );
     }
+  };
+
+  const handleAddBatch = () => {
+    const name = newBatchName.trim() || `Lote ${draftBatches.length + 1}`;
+    const price = Math.max(0, parseFloat(newBatchPrice) || 0);
+    const stock = Math.max(1, parseInt(newBatchStock, 10) || 1);
+    setDraftBatches((prev) => [
+      ...prev,
+      {
+        id: generateUniqueId(),
+        eventId: draft.id ?? 'draft',
+        name,
+        price,
+        stockTotal: stock,
+        stockRemaining: stock,
+        isActive: true,
+      },
+    ]);
+    setNewBatchName('');
+  };
+
+  const handleAddCoupon = () => {
+    const code = newCouponCode.trim().toUpperCase().replace(/\s+/g, '');
+    if (!code) return;
+    if (draftCoupons.some((c) => c.code === code)) {
+      setFormError(`Já existe um cupom com o código ${code}.`);
+      return;
+    }
+    setFormError(null);
+    const discountValue = Math.max(0, parseFloat(newCouponValue) || 0);
+    const maxUses = Math.max(1, parseInt(newCouponMaxUses, 10) || 1);
+    setDraftCoupons((prev) => [
+      ...prev,
+      {
+        id: generateUniqueId(),
+        eventId: draft.id ?? 'draft',
+        code,
+        discountType: newCouponType,
+        discountValue,
+        maxUses,
+        usedCount: 0,
+        active: true,
+      },
+    ]);
+    setNewCouponCode('');
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -176,17 +266,24 @@ export function EventBuilder({
       return;
     }
 
-    onSaveEvent({
-      ...draft,
-      title: draft.title.trim(),
-      subtitle: draft.subtitle.trim(),
-      venue: draft.venue.trim(),
-      rules: draft.rules.trim(),
-      theme: {
-        ...draft.theme,
-        ctaText: draft.theme.ctaText.trim() || 'Garantir ingresso',
+    onSaveEvent(
+      {
+        ...draft,
+        title: draft.title.trim(),
+        subtitle: draft.subtitle.trim(),
+        venue: draft.venue.trim(),
+        rules: draft.rules.trim(),
+        theme: {
+          ...draft.theme,
+          ctaText: draft.theme.ctaText.trim() || 'Garantir ingresso',
+        },
       },
-    });
+      {
+        draftSeats,
+        draftBatches,
+        draftCoupons,
+      }
+    );
 
     setSavedFeedback(true);
     setTimeout(() => setSavedFeedback(false), 2000);
@@ -203,7 +300,12 @@ export function EventBuilder({
     venue: draft.venue || 'Endereço do espaço ou casa de eventos',
     location: draft.location,
     price: Number.isNaN(draft.price) ? 0 : draft.price,
-    initialStock: Number.isNaN(draft.initialStock) ? 100 : draft.initialStock,
+    initialStock:
+      draftSeats.length > 0
+        ? draftSeats.filter((s) => s.status !== 'blocked').length
+        : Number.isNaN(draft.initialStock)
+          ? 100
+          : draft.initialStock,
     rules: draft.rules,
     theme: draft.theme,
     pageConfig: draft.pageConfig,
@@ -216,14 +318,15 @@ export function EventBuilder({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-[var(--text-primary)]">
-            {editingEvent ? `Editando: ${editingEvent.title}` : 'Criar novo evento e página pública'}
+            {editingEvent
+              ? `Editando: ${editingEvent.title}`
+              : 'Criar novo evento e página pública'}
           </h2>
           <p className="text-xs text-[var(--text-secondary)]">
-            Configure informações, tema visual e visualize o resultado em tempo real antes de salvar.
+            Configure dados, lotes, cupons, mapa de assentos, OpenStreetMap e tema visual.
           </p>
         </div>
 
-        {/* Alternador Editor/Preview em telas pequenas */}
         <div className="flex lg:hidden items-center gap-1 p-1 border border-[var(--border-default)] rounded bg-[var(--bg-surface)]">
           <button
             type="button"
@@ -288,7 +391,7 @@ export function EventBuilder({
                 rows={2}
                 value={draft.subtitle}
                 onChange={(e) => setDraft({ ...draft, subtitle: e.target.value })}
-                placeholder="Ex.: Abertura das portas às 19h. Couvert artístico incluso."
+                placeholder="Ex.: Abertura das portas às 19h. Classificação livre."
                 className="w-full p-3 text-sm bg-[var(--bg-surface)] border border-[var(--border-default)] rounded focus:outline-none focus:border-[var(--accent-primary)]"
               />
             </div>
@@ -343,7 +446,7 @@ export function EventBuilder({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-[var(--text-primary)] mb-1">
-                  Preço (R$)
+                  Preço base (R$)
                 </label>
                 <input
                   type="number"
@@ -363,19 +466,31 @@ export function EventBuilder({
                 <input
                   type="number"
                   min={Math.max(1, soldCountForEditing)}
-                  value={draft.initialStock}
+                  disabled={draftSeats.length > 0}
+                  value={
+                    draftSeats.length > 0
+                      ? draftSeats.filter((s) => s.status !== 'blocked').length
+                      : draft.initialStock
+                  }
                   onChange={(e) =>
                     setDraft({
                       ...draft,
                       initialStock: parseInt(e.target.value, 10) || 0,
                     })
                   }
-                  className="w-full h-10 px-3 text-sm font-mono-tabular bg-[var(--bg-surface)] border border-[var(--border-default)] rounded focus:outline-none focus:border-[var(--accent-primary)]"
+                  className="w-full h-10 px-3 text-sm font-mono-tabular bg-[var(--bg-surface)] border border-[var(--border-default)] rounded focus:outline-none focus:border-[var(--accent-primary)] disabled:bg-[var(--bg-secondary)]"
                 />
-                {editingEvent && soldCountForEditing > 0 && (
-                  <p className="mt-1 text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-                    Já emitidos: {soldCountForEditing}
+                {draftSeats.length > 0 ? (
+                  <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                    Calculado pelos assentos livres/vendidos.
                   </p>
+                ) : (
+                  editingEvent &&
+                  soldCountForEditing > 0 && (
+                    <p className="mt-1 text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                      Já emitidos: {soldCountForEditing}
+                    </p>
+                  )
                 )}
               </div>
             </div>
@@ -392,15 +507,233 @@ export function EventBuilder({
                 className="w-full p-3 text-sm bg-[var(--bg-surface)] border border-[var(--border-default)] rounded focus:outline-none focus:border-[var(--accent-primary)]"
               />
             </div>
+
+            {/* Mapa de Assentos */}
+            <SeatMapEditor
+              eventId={draft.id ?? 'draft'}
+              basePrice={draft.price}
+              seats={draftSeats}
+              onChange={setDraftSeats}
+            />
           </div>
 
-          {/* Seção 2: Customização visual da página */}
+          {/* Seção 2: Lotes e Cupons */}
+          <div className="space-y-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] border-b border-[var(--border-default)] pb-2">
+              Lotes e Cupons de Desconto
+            </h3>
+
+            {/* Lotes */}
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-[var(--text-primary)]">
+                Lotes de ingresso (opcional)
+              </p>
+              <div className="grid grid-cols-12 gap-1.5">
+                <input
+                  type="text"
+                  value={newBatchName}
+                  onChange={(e) => setNewBatchName(e.target.value)}
+                  placeholder="Ex.: 1º Lote"
+                  className="col-span-5 h-8 px-2 text-xs bg-[var(--bg-surface)] border border-[var(--border-default)] rounded"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  step="0.50"
+                  value={newBatchPrice}
+                  onChange={(e) => setNewBatchPrice(e.target.value)}
+                  placeholder="Preço"
+                  className="col-span-3 h-8 px-2 text-xs font-mono-tabular bg-[var(--bg-surface)] border border-[var(--border-default)] rounded"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  value={newBatchStock}
+                  onChange={(e) => setNewBatchStock(e.target.value)}
+                  placeholder="Qtd"
+                  className="col-span-2 h-8 px-2 text-xs font-mono-tabular bg-[var(--bg-surface)] border border-[var(--border-default)] rounded"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddBatch}
+                  className="col-span-2 h-8 flex items-center justify-center bg-[var(--accent-primary)] text-white rounded text-xs cursor-pointer"
+                  title="Adicionar lote"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {draftBatches.length > 0 && (
+                <div className="space-y-1.5">
+                  {draftBatches.map((batch) => (
+                    <div
+                      key={batch.id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded border border-[var(--border-default)] bg-[var(--bg-main)] text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-medium truncate block">
+                          {batch.name}
+                        </span>
+                        <span className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                          R$ {batch.price.toFixed(2)} · {batch.stockRemaining}/
+                          {batch.stockTotal} disp.
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <label className="inline-flex items-center gap-1 text-[11px] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={batch.isActive}
+                            onChange={(e) =>
+                              setDraftBatches((prev) =>
+                                prev.map((b) =>
+                                  b.id === batch.id
+                                    ? { ...b, isActive: e.target.checked }
+                                    : b
+                                )
+                              )
+                            }
+                            className="accent-[#1F5C43]"
+                          />
+                          Ativo
+                        </label>
+                        {batch.stockRemaining === batch.stockTotal && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDraftBatches((prev) =>
+                                prev.filter((b) => b.id !== batch.id)
+                              )
+                            }
+                            className="text-[var(--status-invalid-text)] cursor-pointer"
+                            title="Remover lote"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Cupons */}
+            <div className="space-y-2 pt-2 border-t border-[var(--border-default)]">
+              <p className="text-xs font-medium text-[var(--text-primary)]">
+                Cupons promocionais (opcional)
+              </p>
+              <div className="grid grid-cols-12 gap-1.5">
+                <input
+                  type="text"
+                  value={newCouponCode}
+                  onChange={(e) => setNewCouponCode(e.target.value.toUpperCase())}
+                  placeholder="CÓDIGO"
+                  className="col-span-4 h-8 px-2 text-xs font-mono-tabular uppercase bg-[var(--bg-surface)] border border-[var(--border-default)] rounded"
+                />
+                <select
+                  value={newCouponType}
+                  onChange={(e) =>
+                    setNewCouponType(e.target.value as DiscountType)
+                  }
+                  className="col-span-3 h-8 px-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-default)] rounded"
+                >
+                  <option value="percent">% Desc.</option>
+                  <option value="fixed">R$ Fixo</option>
+                </select>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.50"
+                  value={newCouponValue}
+                  onChange={(e) => setNewCouponValue(e.target.value)}
+                  placeholder="Valor"
+                  className="col-span-2 h-8 px-2 text-xs font-mono-tabular bg-[var(--bg-surface)] border border-[var(--border-default)] rounded"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  value={newCouponMaxUses}
+                  onChange={(e) => setNewCouponMaxUses(e.target.value)}
+                  placeholder="Usos"
+                  title="Máximo de usos"
+                  className="col-span-2 h-8 px-2 text-xs font-mono-tabular bg-[var(--bg-surface)] border border-[var(--border-default)] rounded"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCoupon}
+                  className="col-span-1 h-8 flex items-center justify-center bg-[var(--accent-primary)] text-white rounded text-xs cursor-pointer"
+                  title="Adicionar cupom"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {draftCoupons.length > 0 && (
+                <div className="space-y-1.5">
+                  {draftCoupons.map((cpn) => (
+                    <div
+                      key={cpn.id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded border border-[var(--border-default)] bg-[var(--bg-main)] text-xs"
+                    >
+                      <div>
+                        <span className="font-mono-tabular font-bold">
+                          {cpn.code}
+                        </span>{' '}
+                        <span className="font-mono-tabular text-[var(--text-secondary)]">
+                          ·{' '}
+                          {cpn.discountType === 'percent'
+                            ? `${cpn.discountValue}%`
+                            : `R$ ${cpn.discountValue.toFixed(2)}`}{' '}
+                          · {cpn.usedCount}/{cpn.maxUses} usos
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="inline-flex items-center gap-1 text-[11px] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={cpn.active}
+                            onChange={(e) =>
+                              setDraftCoupons((prev) =>
+                                prev.map((c) =>
+                                  c.id === cpn.id
+                                    ? { ...c, active: e.target.checked }
+                                    : c
+                                )
+                              )
+                            }
+                            className="accent-[#1F5C43]"
+                          />
+                          Ativo
+                        </label>
+                        {cpn.usedCount === 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDraftCoupons((prev) =>
+                                prev.filter((c) => c.id !== cpn.id)
+                              )
+                            }
+                            className="text-[var(--status-invalid-text)] cursor-pointer"
+                            title="Remover cupom"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Seção 3: Customização visual da página */}
           <div className="space-y-4">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] border-b border-[var(--border-default)] pb-2">
               Aparência da página pública
             </h3>
 
-            {/* Cor de destaque */}
             <div>
               <label className="block text-xs font-medium text-[var(--text-primary)] mb-2">
                 Cor de destaque e botão
@@ -408,7 +741,8 @@ export function EventBuilder({
               <div className="flex flex-wrap items-center gap-2">
                 {ACCENT_PRESETS.map((preset) => {
                   const active =
-                    draft.theme.accentColor.toLowerCase() === preset.hex.toLowerCase();
+                    draft.theme.accentColor.toLowerCase() ===
+                    preset.hex.toLowerCase();
                   return (
                     <button
                       key={preset.hex}
@@ -421,7 +755,9 @@ export function EventBuilder({
                       }
                       title={preset.label}
                       className={`w-8 h-8 rounded border flex items-center justify-center cursor-pointer transition-transform ${
-                        active ? 'ring-2 ring-offset-1 ring-[#161615]' : 'border-[var(--border-default)]'
+                        active
+                          ? 'ring-2 ring-offset-1 ring-[#161615]'
+                          : 'border-[var(--border-default)]'
                       }`}
                       style={{ backgroundColor: preset.hex }}
                     >
@@ -448,7 +784,6 @@ export function EventBuilder({
               </div>
             </div>
 
-            {/* Cor de fundo */}
             <div>
               <label className="block text-xs font-medium text-[var(--text-primary)] mb-2">
                 Cor de fundo da página
@@ -456,7 +791,8 @@ export function EventBuilder({
               <div className="grid grid-cols-2 gap-2">
                 {BACKGROUND_PRESETS.map((bg) => {
                   const active =
-                    draft.theme.backgroundColor.toLowerCase() === bg.hex.toLowerCase();
+                    draft.theme.backgroundColor.toLowerCase() ===
+                    bg.hex.toLowerCase();
                   return (
                     <button
                       key={bg.hex}
@@ -484,7 +820,6 @@ export function EventBuilder({
               </div>
             </div>
 
-            {/* Estilo de capa */}
             <div>
               <label className="block text-xs font-medium text-[var(--text-primary)] mb-2">
                 Estilo de capa / banner
@@ -562,7 +897,6 @@ export function EventBuilder({
               )}
             </div>
 
-            {/* Layout da página pública */}
             <div>
               <label className="block text-xs font-medium text-[var(--text-primary)] mb-2">
                 Layout da página pública
@@ -595,7 +929,6 @@ export function EventBuilder({
               </div>
             </div>
 
-            {/* Texto do botão */}
             <div>
               <label className="block text-xs font-medium text-[var(--text-primary)] mb-1">
                 Texto do botão de compra
@@ -631,7 +964,6 @@ export function EventBuilder({
               </div>
             </div>
 
-            {/* Blocos opcionais */}
             <div className="space-y-2.5 pt-2 border-t border-[var(--border-default)]">
               <p className="text-xs font-medium text-[var(--text-primary)]">
                 Blocos visíveis na página pública
@@ -642,7 +974,10 @@ export function EventBuilder({
                   { key: 'showMap', label: 'Exibir mapa OpenStreetMap' },
                   { key: 'showRemainingStock', label: 'Exibir estoque restante' },
                   { key: 'showRules', label: 'Exibir avisos e regras' },
-                  { key: 'showSoldCount', label: 'Exibir contador de ingressos vendidos' },
+                  {
+                    key: 'showSoldCount',
+                    label: 'Exibir contador de ingressos vendidos',
+                  },
                 ] as const
               ).map((toggle) => (
                 <label
@@ -718,6 +1053,9 @@ export function EventBuilder({
 
           <EventPublicPage
             event={previewEvent}
+            seats={draftSeats}
+            batches={draftBatches}
+            coupons={draftCoupons}
             soldCount={editingEvent ? soldCountForEditing : 0}
             isPreview={true}
           />
