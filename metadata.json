@@ -1,0 +1,6 @@
+{
+  "name": "Bilheteria Local — Eventos, PDV e Portaria",
+  "description": "Sistema local de bilheteria, criador de páginas de eventos, caixa PDV com cupom térmico e validação de ingressos via QR Code.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
